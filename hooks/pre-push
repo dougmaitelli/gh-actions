@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+policy=$(dirname "$0")/../scripts/commits.mjs
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/*) ;;
+    *) continue ;;
+  esac
+  [ "$local_ref" != '(delete)' ] || continue
+  case "$remote_sha" in
+    *[!0]*) node "$policy" range "$remote_sha..$local_sha" ;;
+    *) node "$policy" range "$local_sha" --not --remotes="$1" ;;
+  esac
+done

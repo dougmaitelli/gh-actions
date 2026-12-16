@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+git stripspace --strip-comments <"$1" | node "$(dirname "$0")/../scripts/commits.mjs" message

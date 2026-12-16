@@ -1,0 +1,41 @@
+name: Commit policy
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  commits:
+    name: Conventional commits
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: project
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: automation
+          persist-credentials: false
+      - name: Check squash title
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        working-directory: project
+        run: printf '%s\n' "$TITLE" | node ../automation/scripts/commits.mjs pr "$BASE..$HEAD_SHA"
+      - name: Check pushed commits
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        working-directory: project
+        run: |
+          range="$BEFORE..$GITHUB_SHA"
+          if [[ "$BEFORE" =~ ^0+$ ]]; then range="$GITHUB_SHA"; fi
+          node ../automation/scripts/commits.mjs range "$range"

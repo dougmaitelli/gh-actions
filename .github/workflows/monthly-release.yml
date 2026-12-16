@@ -1,0 +1,62 @@
+name: Monthly dependency release
+
+on:
+  workflow_call:
+    secrets:
+      release-app-private-key:
+        description: GitHub App private key for scheduled tag creation
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: monthly-dependency-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && !github.event.repository.fork
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: project
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: project
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: automation
+          persist-credentials: false
+      - name: Inspect unreleased commits (manual runs are dry runs)
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          published=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          node ../automation/scripts/commits.mjs monthly "$published" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # A tag created with GITHUB_TOKEN would not trigger the existing release CI.
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        if: github.event_name == 'schedule' && steps.plan.outputs.tag != ''
+        id: app
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.release-app-private-key }}
+          permission-contents: write
+      - name: Tag the inspected revision
+        if: github.event_name == 'schedule' && steps.plan.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          published=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          node ../automation/scripts/commits.mjs verify "$published" "$BRANCH"
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
+          echo "Created $TAG. See tag CI for publication." >> "$GITHUB_STEP_SUMMARY"
