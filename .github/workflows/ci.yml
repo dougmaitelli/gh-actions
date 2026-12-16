@@ -23,3 +23,17 @@ jobs:
           persist-credentials: false
       - run: shellcheck hooks/commit-msg hooks/pre-push tests/commits.sh
       - run: sh tests/commits.sh
+
+  promote:
+    name: Advance latest
+    needs: [commits, test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      # Never move latest backwards when an older run finishes late.
+      - run: git push origin HEAD:refs/heads/latest
