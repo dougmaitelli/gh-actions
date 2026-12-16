@@ -23,11 +23,11 @@ jobs:
         working-directory: project
         shell: bash
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           path: project
           fetch-depth: 0
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
@@ -42,7 +42,7 @@ jobs:
           node ../automation/scripts/commits.mjs monthly "$published" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # A tag created with GITHUB_TOKEN would not trigger the existing release CI.
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - uses: actions/create-github-app-token@v3.4.0
         if: github.event_name == 'schedule' && steps.plan.outputs.tag != ''
         id: app
         with:
