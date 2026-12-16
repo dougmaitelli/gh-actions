@@ -88,4 +88,11 @@ git checkout -q --detach "$deps"
 git tag v1.10.0-rc.1
 plan skip
 git tag v1.9.10
+# A failed dispatch leaves a tag but no new release. Even subsequent dependency
+# updates must wait for that exact tag to be published.
+commit 'build(deps): update another package'
+: >"$GITHUB_OUTPUT"
 expect_failure 'incomplete release' node "$policy" monthly v1.9.9
+test ! -s "$GITHUB_OUTPUT"
+node "$policy" monthly v1.9.10
+grep -Fxq 'tag=v1.9.11' "$GITHUB_OUTPUT"

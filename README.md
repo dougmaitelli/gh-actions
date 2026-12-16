@@ -41,7 +41,38 @@ The policy reads commit messages, not changed files. Configure Dependabot's `com
 
 ## Schedule monthly patch releases
 
-Use this workflow when the version comes from a Git tag. It creates the tag only; it does not edit package versions, build artifacts, or publish a GitHub Release. The repository must already have a published stable release and a pipeline that validates and publishes `v*` tag pushes.
+Use this workflow when the version comes from a Git tag. The repository needs a published stable release and a release pipeline that validates and publishes `v*` tags. No GitHub App, personal token, or repository secret is needed.
+
+A tag created with `GITHUB_TOKEN` [does not trigger push workflows](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow). The scheduler creates the tag and explicitly dispatches the repository's release workflow on it. Tags pushed by maintainers continue to use the normal push trigger.
+
+### Prepare the release workflow
+
+In your release workflow (here `ci.yml`), keep the existing tag push trigger and add this input under `on.workflow_dispatch`:
+
+```yaml
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: Publish only a version tag pointing to this full commit SHA. Leave blank to validate.
+        type: string
+        required: false
+```
+
+Enable the same release checks and publishing steps for a matching dispatch. For example, use this condition **in addition to** your existing tag validation and successful build and test requirements:
+
+```yaml
+if: >-
+  github.ref_type == 'tag' &&
+  (github.event_name == 'push' ||
+   (github.event_name == 'workflow_dispatch' && inputs.release_sha == github.sha))
+```
+
+A dispatch on a branch, with an empty input, or with a mismatched SHA must not publish. Keep any development-image publishing restricted to branch pushes.
+
+### Add the scheduler
 
 Create `.github/workflows/monthly-release.yml` on the default branch:
 
@@ -54,27 +85,31 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+  actions: write
 
 jobs:
   release:
     uses: dougmaitelli/gh-actions/.github/workflows/monthly-release.yml@latest
-    secrets:
-      release-app-private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+    with:
+      release-workflow: ci.yml
 ```
 
-**Try it first:** select **Actions → Monthly dependency release → Run workflow** on the default branch. Manual runs only report the candidate or the reason for skipping. They never create a tag and do not require App credentials.
+Set `release-workflow` to the filename under `.github/workflows/`. The tag job needs `contents: write` to create a new tag. Only the dispatch job needs `actions: write` to launch release CI.
 
-For scheduled tagging, install a GitHub App with **Contents: Read and write** only on the repositories it should release. In each consuming repository, open **Settings → Secrets and variables → Actions** and configure:
-
-- Variable `RELEASE_APP_CLIENT_ID`: the App's client ID.
-- Secret `RELEASE_APP_PRIVATE_KEY`: the App's PEM private key.
-
-The App token allows the tag push to [trigger the repository's release workflow](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow). The default `GITHUB_TOKEN` would not trigger it.
+**Try it first:** select **Actions → Monthly dependency release → Run workflow** on the default branch. Manual runs only report the candidate or the reason for skipping. They never create a tag or start release CI.
 
 The example runs at 06:17 UTC on the first day of each month. It checks all commits since the latest stable `vMAJOR.MINOR.PATCH` release, not just the previous month. An eligible update after `v1.3.3` produces `v1.3.4`. An unreleased prerelease on the default branch pauses automation. Features and breaking changes wait for a manual release.
 
-Before tagging, the workflow rechecks the published version, default branch, and version tags. If a tag exists but publication failed, rerun the original tag pipeline rather than moving the tag.
+Before tagging, the workflow rechecks the published version, default branch, and version tags. A successful dispatch means release CI started, not that publication succeeded. Follow the run link in the job summary.
+
+### Recover an interrupted release
+
+- If dispatch failed after tag creation, choose **Re-run failed jobs** on the scheduled run. The dispatch job reuses the same tag, verifies its commit and checks for an earlier automated dispatch before sending another request.
+- If release CI started but failed, rerun that release CI run instead.
+- If no dispatch exists and the scheduled run cannot be retried, verify the tag and its original SHA. From the consuming repository, run `gh workflow run ci.yml --ref "$TAG" -f release_sha="$SHA"` with those values. This explicitly requests publication.
+
+Never move the tag. The scheduler stops while the latest stable tag is unpublished.
 
 ## Install local hooks
 

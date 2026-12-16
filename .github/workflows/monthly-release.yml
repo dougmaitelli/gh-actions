@@ -2,10 +2,11 @@ name: Monthly dependency release
 
 on:
   workflow_call:
-    secrets:
-      release-app-private-key:
-        description: GitHub App private key for scheduled tag creation
-        required: false
+    inputs:
+      release-workflow:
+        description: Workflow filename that accepts release_sha on a version tag
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -15,9 +16,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  tag:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && !github.event.repository.fork
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      tag: ${{ steps.create.outputs.tag }}
     defaults:
       run:
         working-directory: project
@@ -41,22 +47,60 @@ jobs:
           published=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
           node ../automation/scripts/commits.mjs monthly "$published" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # A tag created with GITHUB_TOKEN would not trigger the existing release CI.
-      - uses: actions/create-github-app-token@v3.4.0
-        if: github.event_name == 'schedule' && steps.plan.outputs.tag != ''
-        id: app
-        with:
-          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.release-app-private-key }}
-          permission-contents: write
       - name: Tag the inspected revision
+        id: create
         if: github.event_name == 'schedule' && steps.plan.outputs.tag != ''
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.plan.outputs.tag }}
           BRANCH: ${{ github.event.repository.default_branch }}
+          WORKFLOW: ${{ inputs.release-workflow }}
         run: |
-          published=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          repo="repos/$GITHUB_REPOSITORY"
+          state=$(gh api "$repo/actions/workflows/$WORKFLOW" --jq .state)
+          if [[ "$state" != active ]]; then
+            echo "::error::Release workflow $WORKFLOW is not active."
+            exit 1
+          fi
+          published=$(gh api "$repo/releases/latest" --jq .tag_name)
           node ../automation/scripts/commits.mjs verify "$published" "$BRANCH"
-          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
-          echo "Created $TAG. See tag CI for publication." >> "$GITHUB_STEP_SUMMARY"
+          gh api "$repo/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Created $TAG. If dispatch fails, rerun failed jobs only." >> "$GITHUB_STEP_SUMMARY"
+
+  # GITHUB_TOKEN tag pushes do not trigger CI. Keep dispatch independently retryable.
+  dispatch:
+    needs: tag
+    if: github.event_name == 'schedule' && needs.tag.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Start release CI on the existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.tag.outputs.tag }}
+          WORKFLOW: ${{ inputs.release-workflow }}
+        shell: bash
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          workflow="$repo/actions/workflows/$WORKFLOW"
+          sha=$(gh api "$repo/git/ref/tags/$TAG" --jq .object.sha)
+          if [[ "$sha" != "$GITHUB_SHA" ]]; then
+            echo "::error::$TAG no longer points at the inspected revision."
+            exit 1
+          fi
+          if (( GITHUB_RUN_ATTEMPT > 1 )); then
+            # The first request may have succeeded even if its response was lost.
+            existing=$(gh api --method GET "$workflow/runs" -f event=workflow_dispatch \
+              -f head_sha="$sha" -f actor='github-actions[bot]' -F per_page=1 \
+              --jq '.workflow_runs[0].html_url // empty')
+            if [[ -n "$existing" ]]; then
+              echo "An automated dispatch already exists for this revision. Check $existing before retrying." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          url=$(gh api "$workflow/dispatches" -H 'X-GitHub-Api-Version: 2026-03-10' \
+            -f ref="$TAG" -f "inputs[release_sha]=$sha" --jq .html_url)
+          echo "Started [release CI for $TAG]($url)." >> "$GITHUB_STEP_SUMMARY"
