@@ -1,0 +1,100 @@
+# gh-actions
+
+Reusable GitHub Actions workflows and local Git hooks for Conventional Commits and monthly dependency releases. Use either workflow independently. The consuming repository keeps its own build, tests, and publishing pipeline.
+
+## Check commits and PR titles
+
+Create `.github/workflows/commits.yml` in the consuming repository. Replace `main` with your default branch in both places.
+
+```yaml
+name: Commit policy
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  commits:
+    uses: dougmaitelli/gh-actions/.github/workflows/conventional-commits.yml@latest
+```
+
+For pull requests, the workflow checks the title, not the format of every intermediate commit. If any commit marks a breaking change, the title must include `!`, for example `fix(api)!: remove the legacy endpoint`. Enable squash merging and choose **Pull request title** as the default squash title, including for single-commit PRs.
+
+Direct pushes are supported. CI checks every new commit after the push. To block merges on invalid PR titles, make the commit check required in the consuming repository.
+
+Use `type: description` or `type(scope): description`. Mark breaking changes with `!` before the colon or a `BREAKING CHANGE:` or `BREAKING-CHANGE:` footer.
+
+| Commit                                                                                                           | Effect on monthly releases                                     |
+| ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `build(deps):` or `chore(deps):`                                                                                 | At least one application dependency update is required         |
+| `feat:` or any breaking change                                                                                   | Blocks automatic release, even alongside dependency updates    |
+| `fix:`, `security:`, `perf:`, `refactor:`, `docs:`, `test:`, `ci:`, `style:`, other `build:` or `chore:` commits | Can ship alongside an update but never trigger a release alone |
+| Invalid subject                                                                                                  | Fails validation and stops automatic release                   |
+
+The policy reads commit messages, not changed files. Configure Dependabot's `commit-message.prefix` by ecosystem and directory: `build(deps)` for application dependencies, `ci(deps)` for Actions, `docs(deps)` for documentation, and `test(deps)` for test tooling. Use `prefix-development: build(deps-dev)` for npm development dependencies.
+
+## Schedule monthly patch releases
+
+Use this workflow when the version comes from a Git tag. It creates the tag only; it does not edit package versions, build artifacts, or publish a GitHub Release. The repository must already have a published stable release and a pipeline that validates and publishes `v*` tag pushes.
+
+Create `.github/workflows/monthly-release.yml` on the default branch:
+
+```yaml
+name: Monthly dependency release
+
+on:
+  schedule:
+    - cron: "17 6 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    uses: dougmaitelli/gh-actions/.github/workflows/monthly-release.yml@latest
+    secrets:
+      release-app-private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+```
+
+**Try it first:** select **Actions → Monthly dependency release → Run workflow** on the default branch. Manual runs only report the candidate or the reason for skipping. They never create a tag and do not require App credentials.
+
+For scheduled tagging, install a GitHub App with **Contents: Read and write** only on the repositories it should release. In each consuming repository, open **Settings → Secrets and variables → Actions** and configure:
+
+- Variable `RELEASE_APP_CLIENT_ID`: the App's client ID.
+- Secret `RELEASE_APP_PRIVATE_KEY`: the App's PEM private key.
+
+The App token allows the tag push to [trigger the repository's release workflow](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow). The default `GITHUB_TOKEN` would not trigger it.
+
+The example runs at 06:17 UTC on the first day of each month. It checks all commits since the latest stable `vMAJOR.MINOR.PATCH` release, not just the previous month. An eligible update after `v1.3.3` produces `v1.3.4`. An unreleased prerelease on the default branch pauses automation. Features and breaking changes wait for a manual release.
+
+Before tagging, the workflow rechecks the published version, default branch, and version tags. If a tag exists but publication failed, rerun the original tag pipeline rather than moving the tag.
+
+## Install local hooks
+
+From the consuming repository, with Git and Node.js installed, run the following to install or refresh the hooks. Use `make hooks` instead if the repository provides it.
+
+```sh
+dir="$(git rev-parse --absolute-git-dir)/gh-actions/latest"
+if [ -d "$dir/.git" ]; then
+  git -C "$dir" pull --ff-only
+else
+  git clone --depth 1 --branch latest https://github.com/dougmaitelli/gh-actions.git "$dir"
+fi && git config --local core.hooksPath "$dir/hooks"
+```
+
+This replaces the clone's `core.hooksPath`. The hooks check commit messages and outgoing branch commits offline. They do not update until you rerun the installation command. To return to Git's default hooks, run `git config --local --unset core.hooksPath`.
+
+## How `latest` works
+
+After the commit check and policy tests pass on `main`, [CI](.github/workflows/ci.yml) fast-forwards the `latest` branch. Consumers using `@latest` pick up changes on their next workflow run. Pin a full commit SHA instead if you want to review updates before adopting them.
+
+GitHub requires both checks on `latest` and blocks force pushes, deletion, and creation of a `latest` tag that would take precedence over the branch. Writers can also fast-forward `latest` to a commit that has passed both checks.
+
+To test the policy locally, run `sh tests/commits.sh` from this repository's root. It uses a temporary Git repository and does not publish anything.
