@@ -96,3 +96,33 @@ expect_failure 'incomplete release' node "$policy" monthly v1.9.9
 test ! -s "$GITHUB_OUTPUT"
 node "$policy" monthly v1.9.10
 grep -Fxq 'tag=v1.9.11' "$GITHUB_OUTPUT"
+
+# Exercise the installer and real pushes without contacting GitHub.
+export GIT_CONFIG_GLOBAL="$repo/gitconfig"
+git config --global user.email test@example.com
+git config --global user.name Test
+git init -q -b latest automation
+cp -R "$root/hooks" "$root/scripts" automation/
+git -C automation add hooks scripts
+git -C automation commit -qm 'chore: publish hooks'
+git config --global url."file://$repo/automation".insteadOf https://github.com/dougmaitelli/gh-actions.git
+git init -q --bare remote
+git init -q -b main 'work tree'
+cd 'work tree'
+git remote add origin "$repo/remote"
+sh "$root/install-hooks.sh" 'printf x >> checks'
+expect_failure 'expected type(scope)' commit 'No prefix'
+commit 'chore: initialize'
+git branch other
+git push -q origin main other
+test "$(cat checks)" = x
+
+git commit -q --allow-empty --no-verify -m 'No prefix'
+expect_failure 'expected type(scope)' git push -q origin main
+test "$(cat checks)" = x
+git checkout -q other
+commit 'fix: correct the output'
+sh "$root/install-hooks.sh" 'echo "local lint failed" >&2; exit 1'
+expect_failure 'local lint failed' git push -q origin other
+sh "$root/install-hooks.sh"
+git push -q origin other

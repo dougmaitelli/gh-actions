@@ -12,3 +12,9 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     *) node "$policy" range "$local_sha" --not --remotes="$1" ;;
   esac
 done
+
+# Run once per push, only after every outgoing branch has passed validation.
+check=$(git config --local --default '' --get gh-actions.prePush)
+if [ -n "$check" ]; then
+  exec sh -c "$check"
+fi

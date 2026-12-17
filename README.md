@@ -113,18 +113,23 @@ Never move the tag. The scheduler stops while the latest stable tag is unpublish
 
 ## Install local hooks
 
-From the consuming repository, with Git and Node.js installed, run the following to install or refresh the hooks. Use `make hooks` instead if the repository provides it.
+Run the project's `make hooks`, `npm run hooks`, or `pnpm run hooks` command to install or refresh the hooks. Use the project command so you also get its extra checks. You need Git, Node.js, Bash and curl.
+
+To add hooks to a project, use this command in its build tool:
 
 ```sh
-dir="$(git rev-parse --absolute-git-dir)/gh-actions/latest"
-if [ -d "$dir/.git" ]; then
-  git -C "$dir" pull --ff-only
-else
-  git clone --depth 1 --branch latest https://github.com/dougmaitelli/gh-actions.git "$dir"
-fi && git config --local core.hooksPath "$dir/hooks"
+bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/dougmaitelli/gh-actions/latest/install-hooks.sh | sh'
 ```
 
-This replaces the clone's `core.hooksPath`. The hooks check commit messages and outgoing branch commits offline. They do not update until you rerun the installation command. To return to Git's default hooks, run `git config --local --unset core.hooksPath`.
+To add a project-specific check, pass one quoted shell command to the installer:
+
+```sh
+bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/dougmaitelli/gh-actions/latest/install-hooks.sh | sh -s -- "make fmt-check lint"'
+```
+
+The hooks validate commit messages and outgoing branch commits offline. The optional command runs once from the repository root after all outgoing branches pass. A nonzero exit blocks the push. Only install commands you trust: Git saves the command in this clone's `gh-actions.prePush` setting. Reinstall without a command to clear it.
+
+Installation replaces the clone's `core.hooksPath`. To return to Git's default hooks, run `git config --local --unset core.hooksPath` and `git config --local --unset gh-actions.prePush`.
 
 ## How `latest` works
 

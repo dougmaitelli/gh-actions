@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - run: shellcheck hooks/commit-msg hooks/pre-push tests/commits.sh
+      - run: shellcheck install-hooks.sh hooks/commit-msg hooks/pre-push tests/commits.sh
       - run: sh tests/commits.sh
 
   promote:
